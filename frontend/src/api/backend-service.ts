@@ -1,6 +1,15 @@
 import { request } from './client'
 import { moduleMeta } from '@/data/modules'
-import type { ActionResult, EntryRow, OverviewResult, PageResult } from '@/data/types'
+import type {
+  ActionResult,
+  EntryRow,
+  HandoverBoard,
+  HandoverGap,
+  InspectionRecord,
+  OverviewResult,
+  PageResult,
+  SubmissionResult,
+} from '@/data/types'
 
 export { moduleMeta }
 
@@ -67,4 +76,105 @@ export async function loadOverview(): Promise<OverviewResult> {
   const response = await request('/api/overview')
   if (!response.ok) throw new Error('运营概览读取失败')
   return await response.json()
+}
+
+/* ---------- 分期交接视图 ---------- */
+
+async function readJson<T>(path: string, error: string, init?: RequestInit): Promise<T> {
+  const response = await request(path, init)
+  if (!response.ok) throw new Error(`${error}（${response.status}）`)
+  return (await response.json()) as T
+}
+
+async function postAction<T>(path: string, body: Record<string, unknown>, error: string): Promise<T> {
+  return readJson<T>(path, error, { method: 'POST', body: JSON.stringify({ values: body }) })
+}
+
+export function loadHandoverBoard(handoverNo: string): Promise<HandoverBoard> {
+  return readJson<HandoverBoard>(
+    `/api/completion/handover?handover_no=${encodeURIComponent(handoverNo)}`,
+    '交接视图读取失败',
+  )
+}
+
+export function claimGap(materialId: number, handler = '档案员'): Promise<ActionResult> {
+  return postAction<ActionResult>(
+    `/api/completion/handover/${materialId}/claim-gap`,
+    { 领用人: handler },
+    '领取缺口失败',
+  )
+}
+
+export function submitReplacement(
+  gapId: number,
+  reportNo: string,
+  reporter = '检测员',
+): Promise<ActionResult> {
+  return postAction<ActionResult>(
+    `/api/completion/gaps/${gapId}/replacement`,
+    { 报告编号: reportNo, 补件人: reporter },
+    '提交补件失败',
+  )
+}
+
+export function signHandoverMaterial(materialId: number): Promise<ActionResult> {
+  return postAction<ActionResult>(
+    `/api/completion/handover/${materialId}/sign`,
+    { 签收人: '审核员' },
+    '签收交接材料失败',
+  )
+}
+
+export function signReportForMaterial(materialId: number, reportId: number): Promise<ActionResult> {
+  return postAction<ActionResult>(
+    `/api/completion/handover/${materialId}/sign-report/${reportId}`,
+    { 签收人: '审核员' },
+    '签收替代报告失败',
+  )
+}
+
+export function submitInspection(
+  handoverNo: string,
+  mode: 'single' | 'whole',
+): Promise<ActionResult & { entry?: InspectionRecord }> {
+  return postAction<ActionResult & { entry?: InspectionRecord }>(
+    `/api/completion/handover/${encodeURIComponent(handoverNo)}/inspections`,
+    { 核验方式: mode, 申请人: '审核员' },
+    '提交核验申请失败',
+  )
+}
+
+export function continueInspection(
+  inspectionId: number,
+): Promise<ActionResult & { entry?: InspectionRecord }> {
+  return postAction<ActionResult & { entry?: InspectionRecord }>(
+    `/api/completion/inspections/${inspectionId}/continue`,
+    { 审核员: '审核员' },
+    '续办核验失败',
+  )
+}
+
+export function loadInspectionReceipt(inspectionId: string): Promise<InspectionRecord> {
+  return readJson<InspectionRecord>(
+    `/api/completion/inspections/${encodeURIComponent(inspectionId)}`,
+    '核验回执读取失败',
+  )
+}
+
+export function loadInspections(): Promise<{ items: InspectionRecord[] }> {
+  return readJson<{ items: InspectionRecord[] }>('/api/completion/inspections', '核验列表读取失败')
+}
+
+export function loadSubmission(handoverNo: string): Promise<SubmissionResult> {
+  return readJson<SubmissionResult>(
+    `/api/completion/handover/${encodeURIComponent(handoverNo)}/submission`,
+    '送审清单读取失败',
+  )
+}
+
+export function loadGaps(handoverNo: string): Promise<{ items: HandoverGap[] }> {
+  return readJson<{ items: HandoverGap[] }>(
+    `/api/completion/gaps?handover_no=${encodeURIComponent(handoverNo)}`,
+    '缺口处理单读取失败',
+  )
 }

@@ -44,6 +44,9 @@ SERVICES: dict[str, BaseModuleService] = {
     "water_stop": WaterStopService(),
     "rectify": RectifyService(),
     "completion": CompletionService(),
+    "completion_handover": CompletionService(),
+    "handover_gap": CompletionService(),
+    "handover_inspection": CompletionService(),
 }
 
 

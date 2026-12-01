@@ -32,6 +32,7 @@ class Store:
 
     @contextmanager
     def edit(self, module):
+        """单模块事务：校验和写入都读取同一份快照，校验失败时不会留下半截写入。"""
         with closing(self.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
             records = self.read(db, module)
@@ -42,6 +43,41 @@ class Store:
                     "UPDATE modules SET records=? WHERE name=?",
                     (json.dumps(records, ensure_ascii=False), module),
                 )
+            finally:
+                self.active.reset(token)
+
+    @contextmanager
+    def edit_many(self, modules):
+        """跨模块事务：交接、缺口和检测报告要在同一份提交里复核，失败就整体回退。
+
+        已打开的模块会并入同一事务，避免嵌套提交时重复写入或读到一半快照。
+        """
+        modules = list(modules)
+        active = self.active.get()
+        if active is not None:
+            owner, current, records = active
+            opened = [current] if isinstance(current, str) else list(current)
+            merged = tuple(dict.fromkeys([*opened, *modules]))
+            for name in merged:
+                if name not in records:
+                    records[name] = self.read(owner, name)
+            token = self.active.set((owner, merged, records))
+            try:
+                yield records
+            finally:
+                self.active.reset(token)
+            return
+        with closing(self.connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            snapshots = {name: self.read(db, name) for name in modules}
+            token = self.active.set((db, tuple(modules), snapshots))
+            try:
+                yield snapshots
+                for name in modules:
+                    db.execute(
+                        "UPDATE modules SET records=? WHERE name=?",
+                        (json.dumps(snapshots[name], ensure_ascii=False), name),
+                    )
             finally:
                 self.active.reset(token)
 
@@ -59,6 +95,8 @@ class Store:
         active = self.active.get()
         if active:
             db, current, records = active
+            if isinstance(current, (list, tuple, set)):
+                return records[module]
             return records if module == current else self.read(db, module)
         with closing(self.connect()) as db:
             return self.read(db, module)
